@@ -1,0 +1,191 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum Relation {
+  SELF
+  SPOUSE
+  PARENT
+  CHILD
+  SIBLING
+  OTHER
+}
+
+enum RecordType {
+  PRESCRIPTION
+  LAB_REPORT
+  SCAN
+  VACCINATION
+  DISCHARGE_SUMMARY
+  OTHER
+}
+
+enum Frequency {
+  ONCE_DAILY
+  TWICE_DAILY
+  THRICE_DAILY
+  AS_NEEDED
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         Role     @default(USER)
+  phone        String?
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  familyMembers FamilyMember[]
+  auditLogs     AuditLog[]     @relation("ActorLogs")
+  shareTokens   ShareToken[]   @relation("OwnerTokens")
+  createdTokens ShareToken[]   @relation("CreatorTokens")
+
+  @@map("users")
+}
+
+model FamilyMember {
+  id          String    @id @default(uuid())
+  ownerId     String    @map("owner_id")
+  name        String
+  relation    Relation
+  dateOfBirth DateTime? @map("date_of_birth")
+  bloodGroup  String?   @map("blood_group")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  records     HealthRecord[]
+  medications Medication[]
+  reminders   Reminder[]
+  shareTokens ShareToken[]
+
+  @@map("family_members")
+}
+
+model HealthRecord {
+  id           String     @id @default(uuid())
+  memberId     String     @map("member_id")
+  ownerId      String     @map("owner_id")
+  recordType   RecordType @map("record_type")
+  title        String
+  doctorName   String?    @map("doctor_name")
+  hospitalName String?    @map("hospital_name")
+  recordDate   DateTime   @map("record_date")
+  notes        String?
+  fileData     String?    @map("file_data") // Base64 encoded
+  fileName     String?    @map("file_name")
+  fileType     String?    @map("file_type") // MIME type
+  fileSize     Int?       @map("file_size")
+  tags         String[]   @default([])
+  isDeleted    Boolean    @default(false) @map("is_deleted")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  member FamilyMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId, isDeleted])
+  @@index([ownerId, isDeleted])
+  @@map("health_records")
+}
+
+model Medication {
+  id              String    @id @default(uuid())
+  memberId        String    @map("member_id")
+  ownerId         String    @map("owner_id")
+  medicineName    String    @map("medicine_name")
+  dosage          String?
+  frequency       Frequency
+  startDate       DateTime  @map("start_date")
+  endDate         DateTime? @map("end_date")
+  reminderEnabled Boolean   @default(false) @map("reminder_enabled")
+  reminderTimes   String[]  @default([]) @map("reminder_times") // ["08:00", "20:00"]
+  notes           String?
+  isActive        Boolean   @default(true) @map("is_active")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  member    FamilyMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  reminders Reminder[]
+
+  @@index([memberId, isActive])
+  @@map("medications")
+}
+
+model Reminder {
+  id            String         @id @default(uuid())
+  medicationId  String         @map("medication_id")
+  memberId      String         @map("member_id")
+  ownerId       String         @map("owner_id")
+  scheduledTime DateTime       @map("scheduled_time")
+  status        ReminderStatus @default(PENDING)
+  isRead        Boolean        @default(false) @map("is_read")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  medication Medication   @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+  member     FamilyMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, isRead])
+  @@index([status, scheduledTime])
+  @@map("reminders")
+}
+
+model ShareToken {
+  id             String    @id @default(uuid())
+  ownerId        String    @map("owner_id")
+  memberId       String    @map("member_id")
+  token          String    @unique
+  expiresAt      DateTime  @map("expires_at")
+  accessedAt     DateTime? @map("accessed_at")
+  accessCount    Int       @default(0) @map("access_count")
+  maxAccessCount Int       @default(3) @map("max_access_count")
+  isRevoked      Boolean   @default(false) @map("is_revoked")
+  createdById    String    @map("created_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  owner     User         @relation("OwnerTokens", fields: [ownerId], references: [id], onDelete: Cascade)
+  member    FamilyMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  createdBy User         @relation("CreatorTokens", fields: [createdById], references: [id])
+
+  @@index([ownerId])
+  @@map("share_tokens")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  actorId     String   @map("actor_id")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String?  @map("entity_id")
+  description String?
+  ipAddress   String?  @map("ip_address")
+  timestamp   DateTime @default(now())
+
+  actor User @relation("ActorLogs", fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId, timestamp])
+  @@index([action])
+  @@map("audit_logs")
+}
